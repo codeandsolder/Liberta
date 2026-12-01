@@ -16,10 +16,11 @@ type blockStreamMerger struct {
 	bsrHeap blockStreamReaderHeap
 
 	// Blocks with smaller timestamps are removed because of retention.
-	retentionDeadline int64
-	currentTimestamp  int64
-	retentionFilters  []RetentionFilter
-	metricNameSearch  *metricNameSearch
+	retentionDeadline         int64
+	currentTimestamp          int64
+	retentionFilters          []RetentionFilter
+	metricNameSearch          *metricNameSearch
+	retentionLookupIncomplete bool
 
 	lastMetricID                uint64
 	lastMetricIDSet             bool
@@ -46,6 +47,7 @@ func (bsm *blockStreamMerger) reset() {
 	bsm.currentTimestamp = 0
 	bsm.retentionFilters = nil
 	bsm.metricNameSearch = nil
+	bsm.retentionLookupIncomplete = false
 	bsm.lastMetricID = 0
 	bsm.lastMetricIDSet = false
 	bsm.lastMetricRetentionDeadline = 0
@@ -84,7 +86,11 @@ func (bsm *blockStreamMerger) Init(bsrs []*blockStreamReader, retentionDeadline,
 }
 
 func (bsm *blockStreamMerger) getRetentionDeadline(bh *blockHeader) int64 {
-	if len(bsm.retentionFilters) == 0 || bsm.metricNameSearch == nil {
+	if len(bsm.retentionFilters) == 0 {
+		return bsm.retentionDeadline
+	}
+	if bsm.metricNameSearch == nil {
+		bsm.retentionLookupIncomplete = true
 		return bsm.retentionDeadline
 	}
 	metricID := bh.TSID.MetricID
@@ -109,8 +115,12 @@ func (bsm *blockStreamMerger) getRetentionDeadline(bh *blockHeader) int64 {
 					}
 				}
 			}
+		} else {
+			bsm.retentionLookupIncomplete = true
 		}
 		PutMetricName(mn)
+	} else {
+		bsm.retentionLookupIncomplete = true
 	}
 
 	bsm.lastMetricID = metricID

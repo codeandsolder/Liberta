@@ -206,7 +206,7 @@ func MustOpenStorage(path string, opts OpenOptions) *Storage {
 		cachePath:                   filepath.Join(path, cacheDirname),
 		retentionMsecs:              retention.Milliseconds(),
 		retentionFilters:            append([]RetentionFilter(nil), opts.RetentionFilters...),
-		retentionFiltersConfig:      retentionFiltersConfig(opts.RetentionFilters),
+		retentionFiltersConfig:      retentionFiltersConfig(opts.RetentionFilters, retention.Milliseconds()),
 		futureRetentionMsecs:        futureRetention.Milliseconds(),
 		maxBackfillAgeMsecs:         maxBackfillAge.Milliseconds(),
 		denyQueriesOutsideRetention: opts.DenyQueriesOutsideRetention,

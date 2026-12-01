@@ -31,6 +31,17 @@ type partHeader struct {
 
 	// MinDedupInterval is minimal dedup interval in milliseconds across all the blocks in the part.
 	MinDedupInterval int64
+
+	// RetentionFilterConfig identifies the effective filter configuration used
+	// to write this immutable part. Missing metadata means the part needs
+	// inspection under the current policy when rows could have expired.
+	RetentionFilterConfig string `json:",omitempty"`
+
+	// RetentionMergeAt is the next scheduled rewrite time in milliseconds.
+	// RetentionExpireAt is the first time all rows in the part are expired,
+	// allowing removal without rewriting it or allocating scratch space.
+	RetentionMergeAt  int64 `json:",omitempty"`
+	RetentionExpireAt int64 `json:",omitempty"`
 }
 
 // String returns string representation of ph.
@@ -45,6 +56,9 @@ func (ph *partHeader) Reset() {
 	ph.MinTimestamp = (1 << 63) - 1
 	ph.MaxTimestamp = -1 << 63
 	ph.MinDedupInterval = 0
+	ph.RetentionFilterConfig = ""
+	ph.RetentionMergeAt = 0
+	ph.RetentionExpireAt = 0
 }
 
 func (ph *partHeader) readMinDedupInterval(partPath string) error {

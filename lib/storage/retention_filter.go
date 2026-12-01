@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -42,7 +43,7 @@ func (rf *RetentionFilter) matches(labels []prompb.Label) bool {
 	return rf.ie.Match(labels)
 }
 
-func retentionFiltersConfig(rfs []RetentionFilter) string {
+func retentionFiltersConfig(rfs []RetentionFilter, globalRetentionMsecs int64) string {
 	if len(rfs) == 0 {
 		return ""
 	}
@@ -51,7 +52,7 @@ func retentionFiltersConfig(rfs []RetentionFilter) string {
 		rf := &rfs[i]
 		parts[i] = fmt.Sprintf("%s:%d", rf.matchExpr, rf.retentionMsecs)
 	}
-	return strings.Join(parts, "\n")
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d\n%s", globalRetentionMsecs, strings.Join(parts, "\n")))))
 }
 
 func metricNameToPromLabels(dst []prompb.Label, mn *MetricName) []prompb.Label {

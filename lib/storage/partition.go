@@ -565,7 +565,7 @@ func (pt *partition) inmemoryPartsMerger() {
 		}
 
 		inmemoryPartsConcurrencyCh <- struct{}{}
-		err := pt.mergeParts(pws, pt.stopCh, false, false)
+		err := pt.mergeParts(pws, pt.stopCh, false, false, time.Now().UnixMilli())
 		<-inmemoryPartsConcurrencyCh
 
 		if err == nil {
@@ -598,7 +598,7 @@ func (pt *partition) smallPartsMerger() {
 		}
 
 		smallPartsConcurrencyCh <- struct{}{}
-		err := pt.mergeParts(pws, pt.stopCh, false, false)
+		err := pt.mergeParts(pws, pt.stopCh, false, false, time.Now().UnixMilli())
 		<-smallPartsConcurrencyCh
 
 		if err == nil {
@@ -631,7 +631,7 @@ func (pt *partition) bigPartsMerger() {
 		}
 
 		bigPartsConcurrencyCh <- struct{}{}
-		err := pt.mergeParts(pws, pt.stopCh, false, false)
+		err := pt.mergeParts(pws, pt.stopCh, false, false, time.Now().UnixMilli())
 		<-bigPartsConcurrencyCh
 
 		if err == nil {
@@ -1073,7 +1073,7 @@ func (pt *partition) mergePartsToFiles(pws []*partWrapper, stopCh <-chan struct{
 		concurrencyCh <- struct{}{}
 
 		wg.Go(func() {
-			if err := pt.mergeParts(pwsToMerge, stopCh, true, useSparseCache); err != nil && !errors.Is(err, errForciblyStopped) {
+			if err := pt.mergeParts(pwsToMerge, stopCh, true, useSparseCache, time.Now().UnixMilli()); err != nil && !errors.Is(err, errForciblyStopped) {
 				errGlobalLock.Lock()
 				if errGlobal == nil {
 					errGlobal = err
@@ -1247,7 +1247,7 @@ func getMinDedupInterval(pws []*partWrapper) int64 {
 //
 // All the parts inside pws must have isInMerge field set to true.
 // The isInMerge field inside pws parts is set to false before returning from the function.
-func (pt *partition) mergeParts(pws []*partWrapper, stopCh <-chan struct{}, isFinal, useSparseCache bool) error {
+func (pt *partition) mergeParts(pws []*partWrapper, stopCh <-chan struct{}, isFinal, useSparseCache bool, currentTimestamp int64) error {
 	if len(pws) == 0 {
 		logger.Panicf("BUG: empty pws cannot be passed to mergeParts()")
 	}
@@ -1285,7 +1285,6 @@ func (pt *partition) mergeParts(pws []*partWrapper, stopCh <-chan struct{}, isFi
 	}
 	rowsPerBlock := float64(srcRowsCount) / float64(srcBlocksCount)
 	compressLevel := getCompressLevel(rowsPerBlock)
-	currentTimestamp := startTime.UnixMilli()
 	bsw := getBlockStreamWriter()
 	var mpNew *inmemoryPart
 	if dstPartType == partInmemory {
@@ -1444,7 +1443,7 @@ func (pt *partition) mergePartsInternal(dstPartPath string, bsw *blockStreamWrit
 	activeMerges.Add(1)
 	var mns *metricNameSearch
 	if len(pt.s.retentionFilters) > 0 {
-		mns = getMetricNameSearch(pt.s, pt.tr, useSparseCache)
+		mns = getPartitionMetricNameSearch(pt, useSparseCache)
 		defer putMetricNameSearch(mns)
 	}
 	dmis := pt.idb.getDeletedMetricIDs()
@@ -1454,32 +1453,12 @@ func (pt *partition) mergePartsInternal(dstPartPath string, bsw *blockStreamWrit
 	if err != nil {
 		return nil, fmt.Errorf("cannot merge %d parts to %s: %w", len(bsrs), dstPartPath, err)
 	}
+	ph.RetentionFilterConfig = pt.s.retentionFiltersConfig
 	if dstPartPath != "" {
 		ph.MinDedupInterval = GetDedupInterval()
 		ph.MustWriteMetadata(dstPartPath)
 	}
 	return &ph, nil
-}
-
-func (pt *partition) isRetentionFilterMergeNeeded() bool {
-	if pt.s.retentionFiltersConfig == "" {
-		return false
-	}
-	want := pt.s.retentionFiltersConfig
-	for _, dir := range []string{pt.smallPartsPath, pt.bigPartsPath} {
-		data, err := os.ReadFile(filepath.Join(dir, appliedRetentionFilename))
-		if err != nil || string(data) != want {
-			return true
-		}
-	}
-	return false
-}
-
-func (pt *partition) markRetentionFiltersApplied() {
-	data := []byte(pt.s.retentionFiltersConfig)
-	for _, dir := range []string{pt.smallPartsPath, pt.bigPartsPath} {
-		fs.MustWriteAtomic(filepath.Join(dir, appliedRetentionFilename), data, true)
-	}
 }
 
 func (pt *partition) openCreatedPart(ph *partHeader, pws []*partWrapper, mpNew *inmemoryPart, dstPartPath string) *partWrapper {

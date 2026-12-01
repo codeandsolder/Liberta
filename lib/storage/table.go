@@ -503,54 +503,29 @@ func (tb *table) historicalMergeWatcher() {
 
 		var ptwsToMerge []*partitionWrapper
 		for _, ptw := range ptws {
-			if ptw.pt.name == currentPartitionName {
-				// Do not run force merge for the current month.
-				// For the current month, the samples are continuously
-				// deduplicated and retention filters applied by the background in-memory, small, and big part
-				// merge tasks. See:
-				// - partition.mergeParts() in partition.go and
-				// - Block.deduplicateSamplesDuringMerge() in block.go.
-				// - blockStreamMerger.getRetentionDeadline() in block_stream_merger.go
-				continue
-			}
-			mergeScheduled := false
-			if ptw.pt.isFinalDedupNeeded() {
-				// mark partition with final deduplication marker
+			if ptw.pt.name != currentPartitionName && ptw.pt.isFinalDedupNeeded() {
 				ptw.pt.isDedupScheduled.Store(true)
-				mergeScheduled = true
-			}
-			if ptw.pt.isRetentionFilterMergeNeeded() {
-				ptw.pt.isRetentionScheduled.Store(true)
-				mergeScheduled = true
-			}
-			if mergeScheduled {
 				ptwsToMerge = append(ptwsToMerge, ptw)
 			}
 		}
 		for _, ptw := range ptwsToMerge {
 			t := time.Now()
 			pt := ptw.pt
-			var logContext []string
-			var logErrContext []string
-			if pt.isDedupScheduled.Load() {
-				logContext = append(logContext, "removing duplicate samples")
-				logErrContext = append(logErrContext, "remove duplicate samples")
-			}
-			if pt.isRetentionScheduled.Load() {
-				logContext = append(logContext, "applying retention filters")
-				logErrContext = append(logErrContext, "apply retention filters")
-			}
-
-			logger.Infof("start %s for partition (%s, %s)", strings.Join(logContext, " and "), pt.bigPartsPath, pt.smallPartsPath)
+			logger.Infof("start removing duplicate samples for partition (%s, %s)", pt.bigPartsPath, pt.smallPartsPath)
 			if err := pt.ForceMergeAllParts(tb.stopCh); err != nil {
-				logger.Errorf("cannot %s for partition (%s, %s): %s", strings.Join(logErrContext, " and "), pt.bigPartsPath, pt.smallPartsPath, err)
-			} else if pt.isRetentionScheduled.Load() {
-				pt.markRetentionFiltersApplied()
+				logger.Errorf("cannot remove duplicate samples for partition (%s, %s): %s", pt.bigPartsPath, pt.smallPartsPath, err)
 			}
-			logger.Infof("finished %s for partition (%s, %s) in %.3f seconds", strings.Join(logContext, " and "), pt.bigPartsPath, pt.smallPartsPath, time.Since(t).Seconds())
-
+			logger.Infof("finished removing duplicate samples for partition (%s, %s) in %.3f seconds", pt.bigPartsPath, pt.smallPartsPath, time.Since(t).Seconds())
 			pt.isDedupScheduled.Store(false)
-			pt.isRetentionScheduled.Store(false)
+		}
+
+		// Filter maintenance is independent of month boundaries and applies to
+		// individual immutable parts, including the active month.
+		for _, ptw := range ptws {
+			pt := ptw.pt
+			if err := pt.mergeExpiredRetentionParts(timestamp, tb.stopCh); err != nil {
+				logger.Errorf("cannot apply retention filters for partition %q: %s", pt.name, err)
+			}
 		}
 	}
 

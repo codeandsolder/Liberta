@@ -22,6 +22,17 @@ func mergeBlockStreams(ph *partHeader, bsw *blockStreamWriter, bsrs []*blockStre
 	bsm := bsmPool.Get().(*blockStreamMerger)
 	bsm.Init(bsrs, retentionDeadline, currentTimestamp, retentionFilters, mns)
 	err := mergeBlockStreamsInternal(ph, bsw, bsm, stopCh, dmis, rowsMerged, rowsDeleted)
+	if bsm.retentionLookupIncomplete && ph.RowsCount > 0 {
+		// Unknown names use the (longest) global retention for safe deletion.
+		// Revisit them on a bounded cadence rather than indefinitely trusting
+		// that conservative lifetime. This also handles pending index writes.
+		shortest := currentTimestamp - retentionDeadline
+		for _, rf := range retentionFilters {
+			shortest = min(shortest, rf.retentionMsecs)
+		}
+		retry := expiryTimestamp(currentTimestamp, retentionRewriteGrace(shortest))
+		ph.RetentionMergeAt = min(ph.RetentionMergeAt, retry)
+	}
 	bsm.reset()
 	bsmPool.Put(bsm)
 	bsw.MustClose()
@@ -41,6 +52,7 @@ var errForciblyStopped = fmt.Errorf("forcibly stopped")
 
 func mergeBlockStreamsInternal(ph *partHeader, bsw *blockStreamWriter, bsm *blockStreamMerger, stopCh <-chan struct{}, dmis *uint64set.Set, rowsMerged, rowsDeleted *atomic.Uint64) error {
 	pendingBlockIsEmpty := true
+	var pendingRetentionDeadline int64
 	pendingBlock := getBlock()
 	defer putBlock(pendingBlock)
 	tmpBlock := getBlock()
@@ -61,6 +73,15 @@ func mergeBlockStreamsInternal(ph *partHeader, bsw *blockStreamWriter, bsm *bloc
 		localRowsMerged = 0
 	}
 	defer updateStats()
+
+	// Record expiry from the actual output block (after trimming and dedup),
+	// rather than the input part's unfiltered timestamp range.
+	writeBlock := func(b *Block, deadline int64) {
+		bsw.WriteExternalBlock(b, ph, &localRowsMerged)
+		if len(bsm.retentionFilters) > 0 {
+			ph.recordRetentionBlock(&b.bh, bsm.currentTimestamp-deadline)
+		}
+	}
 
 	for bsm.NextBlock() {
 		ct := fasttime.UnixTimestamp()
@@ -102,6 +123,7 @@ func mergeBlockStreamsInternal(ph *partHeader, bsw *blockStreamWriter, bsm *bloc
 		if pendingBlockIsEmpty {
 			// Load the next block if pendingBlock is empty.
 			pendingBlock.CopyFrom(b)
+			pendingRetentionDeadline = retentionDeadline
 			pendingBlockIsEmpty = false
 			continue
 		}
@@ -113,15 +135,17 @@ func mergeBlockStreamsInternal(ph *partHeader, bsw *blockStreamWriter, bsm *bloc
 			if b.bh.TSID.Less(&pendingBlock.bh.TSID) {
 				logger.Panicf("BUG: the next TSID=%+v is smaller than the current TSID=%+v", &b.bh.TSID, &pendingBlock.bh.TSID)
 			}
-			bsw.WriteExternalBlock(pendingBlock, ph, &localRowsMerged)
+			writeBlock(pendingBlock, pendingRetentionDeadline)
 			pendingBlock.CopyFrom(b)
+			pendingRetentionDeadline = retentionDeadline
 			continue
 		}
 		if pendingBlock.tooBig() && pendingBlock.bh.MaxTimestamp <= b.bh.MinTimestamp {
 			// Fast path - pendingBlock is too big and it doesn't overlap with b.
 			// Write the pendingBlock and then deal with b.
-			bsw.WriteExternalBlock(pendingBlock, ph, &localRowsMerged)
+			writeBlock(pendingBlock, pendingRetentionDeadline)
 			pendingBlock.CopyFrom(b)
+			pendingRetentionDeadline = retentionDeadline
 			continue
 		}
 
@@ -156,13 +180,13 @@ func mergeBlockStreamsInternal(ph *partHeader, bsw *blockStreamWriter, bsm *bloc
 		tmpBlock.timestamps = tmpBlock.timestamps[:maxRowsPerBlock]
 		tmpBlock.values = tmpBlock.values[:maxRowsPerBlock]
 		tmpBlock.fixupTimestamps()
-		bsw.WriteExternalBlock(tmpBlock, ph, &localRowsMerged)
+		writeBlock(tmpBlock, retentionDeadline)
 	}
 	if err := bsm.Error(); err != nil {
 		return fmt.Errorf("cannot read block to be merged: %w", err)
 	}
 	if !pendingBlockIsEmpty {
-		bsw.WriteExternalBlock(pendingBlock, ph, &localRowsMerged)
+		writeBlock(pendingBlock, pendingRetentionDeadline)
 	}
 	return nil
 }
