@@ -106,6 +106,18 @@ func getMetricNameSearch(storage *Storage, tr TimeRange, useSparseCache bool) *m
 	return s
 }
 
+// A partition merge already owns the partition lifetime. In particular,
+// final shutdown flushes happen after the table detaches its partitions;
+// obtaining a table snapshot then would omit the very index being merged.
+func getPartitionMetricNameSearch(pt *partition, useSparseCache bool) *metricNameSearch {
+	s := mnsPool.Get().(*metricNameSearch)
+	s.storage = pt.s
+	s.idbs = append(s.idbs, pt.idb)
+	s.legacyIDBs = pt.s.getLegacyIndexDBs()
+	s.useSparseCache = useSparseCache
+	return s
+}
+
 func putMetricNameSearch(s *metricNameSearch) {
 	s.storage.tb.PutPartitions(s.ptws)
 	s.storage.putLegacyIndexDBs(s.legacyIDBs)
