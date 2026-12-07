@@ -7,6 +7,26 @@ CHANGELOG_FILE="docs/victoriametrics/changelog/CHANGELOG.md"
 GITHUB_BASE_REF=${GITHUB_BASE_REF:-"master"}
 GIT_REMOTE=${GIT_REMOTE:-"origin"}
 
+# A reviewed upstream import may contain release-note edits outside tip.
+# Accept only the exact upstream file, not arbitrary historical fork edits.
+CHECKPOINT=.github/upstream-reconciliation/reviewed-source-sha
+BASE="${GIT_REMOTE}/${GITHUB_BASE_REF}"
+if [ -f "$CHECKPOINT" ] && ! git diff --quiet "$BASE"...HEAD -- "$CHECKPOINT"; then
+  SOURCE=$(cat "$CHECKPOINT")
+  case "$SOURCE" in
+    *[!0-9a-f]*|'') echo "Invalid upstream checkpoint" >&2; exit 1 ;;
+  esac
+  if [ "${#SOURCE}" -ne 40 ]; then
+    echo "Invalid upstream checkpoint length" >&2; exit 1
+  fi
+  git fetch --no-tags https://github.com/VictoriaMetrics/VictoriaMetrics.git refs/heads/master
+  git merge-base --is-ancestor "$SOURCE" FETCH_HEAD
+  if [ "$(git rev-parse "$SOURCE:$CHANGELOG_FILE")" = "$(git rev-parse "HEAD:$CHANGELOG_FILE")" ]; then
+    echo "Changelog matches reviewed upstream snapshot exactly."
+    exit 0
+  fi
+fi
+
 git diff "${GIT_REMOTE}/${GITHUB_BASE_REF}"...HEAD -- $CHANGELOG_FILE > diff.txt
 if ! grep -q "^+" diff.txt; then
   echo "No additions in CHANGELOG.md"

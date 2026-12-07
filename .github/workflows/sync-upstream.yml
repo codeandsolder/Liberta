@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   sync:
-    uses: codeandsolder/ci-workflows/.github/workflows/upstream-tracking.yml@c9cff3b64df2fb2295270a09e8e38dbf18e31daf # main
+    uses: codeandsolder/ci-workflows/.github/workflows/upstream-tracking.yml@1c67792e41636cd6021e2c44f5e03713a382c5b7 # main
     with:
       upstream-repository: VictoriaMetrics/VictoriaMetrics
       upstream-branch: master
