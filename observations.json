@@ -1,11 +1,7 @@
 {
   "source": "VictoriaMetrics/VictoriaMetrics:master",
-  "lastAttempt": 1797017478920,
+  "lastAttempt": 1797017481649,
   "observations": [
-    {
-      "sha": "b8e3487990b7b75e36a9997f2a39e66057cf8882",
-      "firstObserved": 1796649669477
-    },
     {
       "sha": "b6e11233126c778f5dc25a4647302e78dcb93ffa",
       "firstObserved": 1796739823563
@@ -13,6 +9,10 @@
     {
       "sha": "eeff96204e1a26f5a797f8b4523fa2ec30ccfd96",
       "firstObserved": 1796834439414
+    },
+    {
+      "sha": "61a1b431e4d2ba1339ccad18d1c12825cada51a1",
+      "firstObserved": 1797017481649
     }
   ],
   "attemptRun": {
