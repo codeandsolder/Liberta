@@ -1,6 +1,6 @@
 {
   "source": "VictoriaMetrics/VictoriaMetrics:master",
-  "lastAttempt": 1798194528298,
+  "lastAttempt": 1798278969650,
   "observations": [
     {
       "sha": "fc3164346c8060938ba5da9bb04f7ae658e44c7f",
@@ -16,7 +16,7 @@
     }
   ],
   "attemptRun": {
-    "id": 51770536520,
+    "id": 51931175586,
     "attempt": 1
   }
 }
